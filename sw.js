@@ -1,14 +1,11 @@
-// Хранит приложение в телефоне, чтобы оно открывалось и без интернета
-const CACHE = 'camera10', FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.png'];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+// Хранит приложение в телефоне, чтобы оно открывалось и без интернета.
+// При каждом обновлении приложения увеличивайте VERSION: тогда телефон заменит все файлы разом.
+const VERSION = 'camera10-2', FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.png'];
+self.addEventListener('install', e => e.waitUntil(caches.open(VERSION)
+  .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys()
+  .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(caches.open(CACHE).then(async c => {
-    const saved = await c.match(e.request, { ignoreSearch: true });
-    const fresh = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
-    if (!saved) return fresh;
-    e.waitUntil(fresh.catch(() => {}));
-    return saved;
-  }));
+  e.respondWith(caches.open(VERSION).then(c => c.match(e.request, { ignoreSearch: true })).then(saved => saved || fetch(e.request)));
 });

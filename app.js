@@ -1,5 +1,6 @@
 'use strict';
-const INTERVAL = 10000;            // пауза между снимками, мс
+const DEFAULT_INTERVAL = 10;       // шаг между снимками, с
+const MIN_INTERVAL = 2;
 const API = 'https://cloud-api.yandex.net/v1/disk/resources';
 const PARALLEL = 2;                // сколько фото отправлять одновременно
 const STALL = 20000;               // нет движения столько мс: соединение считаем мёртвым
@@ -15,9 +16,11 @@ const limit = (p, ms, what) => {
 const cfg = {
   get token() { return localStorage.token || ''; },
   get folder() { return localStorage.folder || 'Camera'; },
+  get interval() { return +localStorage.interval || DEFAULT_INTERVAL; },
+  get count() { return +localStorage.count || 0; },          // 0: без ограничения
   get size() { return +localStorage.size || 3840; },
 };
-let running = false, shots = 0, sent = 0, cameraError = '', cloudError = '', storeError = '';
+let running = false, done = false, shots = 0, sent = 0, cameraError = '', cloudError = '', storeError = '';
 
 // ---------- очередь на телефоне (IndexedDB: переживает перезапуск) ----------
 let dbPromise;
@@ -149,7 +152,7 @@ function pump() {
 }
 async function sendOne(name) {
   const buf = await load(name);
-  if (buf) { await upload(name, buf); sent++; }
+  if (buf) { await upload(name, buf); localStorage.sent = ++sent; }
   await forget(name);
 }
 function wake() { clearTimeout(retryTimer); retryTimer = null; pump(); }
@@ -208,14 +211,14 @@ async function capture() {
   const blob = await limit(new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9)), 8000, 'Не удалось сохранить кадр');
   if (!blob) throw new Error('Не удалось сохранить кадр');
   await save(fileName(at), await blob.arrayBuffer());
-  shots++;
+  localStorage.shots = ++shots;
 }
-let lastName = '', twin = 0;
+let lastName = localStorage.lastName || '', twin = +localStorage.twin || 0;   // помним и после перезапуска
 function fileName(d) {
   const p = n => String(n).padStart(2, '0');
   const name = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
   twin = name === lastName ? twin + 1 : 0;            // два снимка в одну секунду не должны затереть друг друга
-  lastName = name;
+  localStorage.lastName = lastName = name; localStorage.twin = twin;
   return name + (twin ? `-${twin}` : '') + '.jpg';
 }
 
@@ -224,12 +227,14 @@ let due = 0, shooting = false;
 async function tick() {
   if (!running) return;
   show();
+  if (done) return;
   if (shooting || document.hidden || Date.now() < due) return;
   shooting = true;
   try {
     await capture();
     cameraBad = 0; cameraError = '';
-    do due += INTERVAL; while (due <= Date.now());    // держим ровный шаг, пропущенное не догоняем
+    do due += cfg.interval * 1000; while (due <= Date.now());    // держим ровный шаг, пропущенное не догоняем
+    if (cfg.count && shots >= cfg.count) finish();
   } catch (e) {
     cameraBad ||= Date.now();
     cameraError = e.name === 'NotAllowedError' ? 'Нет доступа к камере' : e.message || 'Камера занята';
@@ -239,8 +244,20 @@ async function tick() {
 }
 setInterval(tick, 200);
 
+function closeCamera() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = null; video.srcObject = null;
+}
+// Нужное число снято: камера больше не нужна, но экран горит, пока всё не загрузится
+function finish() {
+  done = true; localStorage.running = '';
+  closeCamera();
+  $('stop').textContent = 'Закрыть';
+}
+
 let wakeLock;
 async function keepAwake() {
+  if (done && !queue.length) { wakeLock?.release().catch(() => {}); wakeLock = null; return; }
   if (!running || document.hidden || (wakeLock && !wakeLock.released)) return;
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch { /* поможет «Автоблокировка: Никогда» */ }
 }
@@ -256,17 +273,21 @@ async function start(resumed) {
     // Токен проверяем до старта. Нет сети: не беда, начинаем снимать и так
     if (!resumed) await makeFolder().catch(e => { if (e.status === 401 || e.status === 403) throw e; });
     running = true; localStorage.running = '1';
-    shots = sent = 0; due = Date.now(); cloudError = cameraError = '';
+    if (!resumed) localStorage.shots = localStorage.sent = 0;
+    shots = +localStorage.shots || 0; sent = +localStorage.sent || 0;
+    done = false; $('stop').textContent = 'Остановить съёмку';
+    if (cfg.count && shots >= cfg.count) finish();
+    due = Date.now(); cloudError = cameraError = '';
     $('setup').hidden = true; $('lock').hidden = false; $('msg').textContent = '';
     keepAwake(); wake(); tick();
   } catch (e) {
-    stream?.getTracks().forEach(t => t.stop()); stream = null;
+    closeCamera();
     $('msg').textContent = e.name === 'NotAllowedError' ? 'Разрешите доступ к камере и нажмите ещё раз.' : e.message;
   } finally { button.disabled = false; }
 }
 function stop() {
-  running = false; localStorage.running = '';
-  stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
+  running = done = false; localStorage.running = '';
+  closeCamera();
   wakeLock?.release().catch(() => {}); wakeLock = null;
   $('lock').hidden = true; $('setup').hidden = false; $('stop').hidden = true;
   show();
@@ -276,11 +297,11 @@ function show() {
   $('rest').hidden = !queue.length;
   $('rest').textContent = `Ждут отправки: ${queue.length}. Не закрывайте приложение, пока они не загрузятся.`;
   if (!running) return;
-  $('left').textContent = Math.max(0, Math.ceil((due - Date.now()) / 1000));
+  $('left').textContent = done ? '✓' : Math.max(0, Math.ceil((due - Date.now()) / 1000));
   const error = cameraError || storeError || cloudError;
-  $('state').textContent = error || (shots ? 'Съёмка идёт' : 'Запуск камеры…');
+  $('state').textContent = error || (done ? (queue.length ? 'Съёмка закончена, фото загружаются' : 'Готово, всё на Диске') : shots ? 'Съёмка идёт' : 'Запуск камеры…');
   $('state').className = error ? 'bad' : '';
-  $('nums').textContent = `Снято: ${shots} · На Диске: ${sent} · Ждут: ${queue.length}`;
+  $('nums').textContent = `Снято: ${shots}${cfg.count ? ' из ' + cfg.count : ''} · На Диске: ${sent} · Ждут: ${queue.length}`;
 }
 
 // ---------- защита от касаний ----------
@@ -303,10 +324,24 @@ $('stop').onclick = stop;
 
 // ---------- запуск ----------
 $('token').value = cfg.token; $('folder').value = cfg.folder; $('size').value = cfg.size;
+$('interval').value = cfg.interval; $('interval').min = MIN_INTERVAL; $('count').value = cfg.count || '';
+const whole = id => /^\s*\d+\s*$/.test($(id).value) ? +$(id).value : NaN;
+function plan() {
+  const every = whole('interval'), n = whole('count');
+  if (!(every >= MIN_INTERVAL && n > 0)) { $('plan').textContent = 'Съёмка идёт, пока вы её не остановите.'; return; }
+  const s = every * (n - 1), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  $('plan').textContent = 'Съёмка займёт ' + ([h && `${h} ч`, m && `${m} мин`, s % 60 && `${s % 60} с`].filter(Boolean).join(' ') || 'один кадр') + '.';
+}
+$('interval').oninput = $('count').oninput = plan;
+plan();
 $('install').hidden = navigator.standalone !== false;
 $('start').onclick = () => {
   const token = $('token').value.replace(/^.*access_token=|&.*$|^\s*OAuth\s+|\s/g, '');
   if (!token) { $('msg').textContent = 'Вставьте токен Яндекс Диска.'; return; }
+  const every = whole('interval'), n = $('count').value.trim() || $('count').validity.badInput ? whole('count') : 0;
+  if (!(every >= MIN_INTERVAL && every <= 3600)) { $('msg').textContent = `Интервал: целое число от ${MIN_INTERVAL} до 3600 секунд.`; return; }
+  if (!(n >= 0 && n <= 100000)) { $('msg').textContent = 'Количество снимков: целое число или пустое поле.'; return; }
+  localStorage.interval = every; localStorage.count = n;
   localStorage.token = token;
   localStorage.folder = $('folder').value.split('/').map(s => s.trim()).filter(Boolean).join('/') || 'Camera';
   localStorage.size = $('size').value;

@@ -24,6 +24,8 @@ input,select{display:block;width:100%;margin-top:6px;padding:13px 14px;font:inhe
 button{width:100%;padding:16px;font:inherit;font-weight:700;border:0;border-radius:12px;background:#ffd21f;color:#16130a}
 button:disabled{opacity:.55}
 a{color:#ffd21f}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair label{margin-bottom:8px}
 .msg{margin:16px 0 0;color:#ffb3a6;min-height:1.4em}
 #lock{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #lock *{touch-action:none}
@@ -39,13 +41,18 @@ a{color:#ffd21f}
 <video id="video" autoplay muted playsinline></video>
 
 <main id="setup">
-  <h1>Фото каждые 10 секунд</h1>
+  <h1>Съёмка по таймеру</h1>
   <p>Снимки сразу уходят на Яндекс Диск. Без интернета они копятся в телефоне и загружаются, когда связь вернётся.</p>
   <p id="install" hidden>Сначала добавьте страницу на экран «Домой»: «Поделиться» → «На экран „Домой“». Открывайте её оттуда.</p>
   <label>Токен Яндекс Диска
     <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Вставьте токен">
   </label>
   <p><a href="https://yandex.ru/dev/disk/poligon/" target="_blank" rel="noopener">Получить токен</a></p>
+  <div class="pair">
+    <label>Интервал, секунд <input id="interval" type="number" inputmode="numeric" step="1" max="3600"></label>
+    <label>Сколько снимков <input id="count" type="number" inputmode="numeric" step="1" min="0" placeholder="Без ограничения"></label>
+  </div>
+  <p id="plan"></p>
   <label>Папка на Диске <input id="folder" autocomplete="off" value="Camera"></label>
   <label>Размер фото
     <select id="size"><option value="3840">Максимальный</option><option value="1920">Меньше трафика (Full HD)</option></select>
