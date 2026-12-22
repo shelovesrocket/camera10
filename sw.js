@@ -1,6 +1,6 @@
 // Хранит приложение в телефоне, чтобы оно открывалось и без интернета.
 // При каждом обновлении приложения увеличивайте VERSION: тогда телефон заменит все файлы разом.
-const VERSION = 'camera10-2', FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.png'];
+const VERSION = 'camera10-3', FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION)
   .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()

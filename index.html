@@ -25,7 +25,8 @@ button{width:100%;padding:16px;font:inherit;font-weight:700;border:0;border-radi
 button:disabled{opacity:.55}
 a{color:#ffd21f}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.pair label{margin-bottom:8px}
+.pair label{margin-bottom:14px}
+.near{margin-bottom:8px}
 .msg{margin:16px 0 0;color:#ffb3a6;min-height:1.4em}
 #lock{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #lock *{touch-action:none}
@@ -52,6 +53,7 @@ a{color:#ffd21f}
     <label>Интервал, секунд <input id="interval" type="number" inputmode="numeric" step="1" max="3600"></label>
     <label>Сколько снимков <input id="count" type="number" inputmode="numeric" step="1" min="0" placeholder="Без ограничения"></label>
   </div>
+  <label class="near">Задержка перед первым снимком, секунд <input id="delay" type="number" inputmode="numeric" step="1" min="0" max="3600" placeholder="Без задержки"></label>
   <p id="plan"></p>
   <label>Папка на Диске <input id="folder" autocomplete="off" value="Camera"></label>
   <label>Размер фото

@@ -18,6 +18,7 @@ const cfg = {
   get folder() { return localStorage.folder || 'Camera'; },
   get interval() { return +localStorage.interval || DEFAULT_INTERVAL; },
   get count() { return +localStorage.count || 0; },          // 0: без ограничения
+  get delay() { return +localStorage.delay || 0; },
   get size() { return +localStorage.size || 3840; },
 };
 let running = false, done = false, shots = 0, sent = 0, cameraError = '', cloudError = '', storeError = '';
@@ -273,11 +274,14 @@ async function start(resumed) {
     // Токен проверяем до старта. Нет сети: не беда, начинаем снимать и так
     if (!resumed) await makeFolder().catch(e => { if (e.status === 401 || e.status === 403) throw e; });
     running = true; localStorage.running = '1';
-    if (!resumed) localStorage.shots = localStorage.sent = 0;
+    if (!resumed) {
+      localStorage.shots = localStorage.sent = 0;
+      localStorage.begin = Date.now() + cfg.delay * 1000;     // помним, чтобы перезапуск не сбил отсчёт
+    }
     shots = +localStorage.shots || 0; sent = +localStorage.sent || 0;
     done = false; $('stop').textContent = 'Остановить съёмку';
     if (cfg.count && shots >= cfg.count) finish();
-    due = Date.now(); cloudError = cameraError = '';
+    due = Math.max(Date.now(), +localStorage.begin || 0); cloudError = cameraError = '';
     $('setup').hidden = true; $('lock').hidden = false; $('msg').textContent = '';
     keepAwake(); wake(); tick();
   } catch (e) {
@@ -299,7 +303,7 @@ function show() {
   if (!running) return;
   $('left').textContent = done ? '✓' : Math.max(0, Math.ceil((due - Date.now()) / 1000));
   const error = cameraError || storeError || cloudError;
-  $('state').textContent = error || (done ? (queue.length ? 'Съёмка закончена, фото загружаются' : 'Готово, всё на Диске') : shots ? 'Съёмка идёт' : 'Запуск камеры…');
+  $('state').textContent = error || (done ? (queue.length ? 'Съёмка закончена, фото загружаются' : 'Готово, всё на Диске') : shots ? 'Съёмка идёт' : Date.now() < due ? 'До первого снимка' : 'Запуск камеры…');
   $('state').className = error ? 'bad' : '';
   $('nums').textContent = `Снято: ${shots}${cfg.count ? ' из ' + cfg.count : ''} · На Диске: ${sent} · Ждут: ${queue.length}`;
 }
@@ -324,15 +328,20 @@ $('stop').onclick = stop;
 
 // ---------- запуск ----------
 $('token').value = cfg.token; $('folder').value = cfg.folder; $('size').value = cfg.size;
-$('interval').value = cfg.interval; $('interval').min = MIN_INTERVAL; $('count').value = cfg.count || '';
+$('interval').value = cfg.interval; $('interval').min = MIN_INTERVAL; $('count').value = cfg.count || ''; $('delay').value = cfg.delay;
 const whole = id => /^\s*\d+\s*$/.test($(id).value) ? +$(id).value : NaN;
+const span = s => {
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return [h && `${h} ч`, m && `${m} мин`, s % 60 && `${s % 60} с`].filter(Boolean).join(' ');
+};
 function plan() {
-  const every = whole('interval'), n = whole('count');
-  if (!(every >= MIN_INTERVAL && n > 0)) { $('plan').textContent = 'Съёмка идёт, пока вы её не остановите.'; return; }
-  const s = every * (n - 1), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-  $('plan').textContent = 'Съёмка займёт ' + ([h && `${h} ч`, m && `${m} мин`, s % 60 && `${s % 60} с`].filter(Boolean).join(' ') || 'один кадр') + '.';
+  const every = whole('interval'), n = whole('count'), wait = whole('delay') || 0;
+  const begins = wait ? `Первый снимок через ${span(wait)} после запуска. ` : '';
+  $('plan').textContent = begins + (every >= MIN_INTERVAL && n > 0
+    ? `Съёмка займёт ${span(every * (n - 1)) || 'один кадр'}.`
+    : 'Съёмка идёт, пока вы её не остановите.');
 }
-$('interval').oninput = $('count').oninput = plan;
+$('interval').oninput = $('count').oninput = $('delay').oninput = plan;
 plan();
 $('install').hidden = navigator.standalone !== false;
 $('start').onclick = () => {
@@ -341,7 +350,9 @@ $('start').onclick = () => {
   const every = whole('interval'), n = $('count').value.trim() || $('count').validity.badInput ? whole('count') : 0;
   if (!(every >= MIN_INTERVAL && every <= 3600)) { $('msg').textContent = `Интервал: целое число от ${MIN_INTERVAL} до 3600 секунд.`; return; }
   if (!(n >= 0 && n <= 100000)) { $('msg').textContent = 'Количество снимков: целое число или пустое поле.'; return; }
-  localStorage.interval = every; localStorage.count = n;
+  const wait = $('delay').value.trim() || $('delay').validity.badInput ? whole('delay') : 0;
+  if (!(wait >= 0 && wait <= 3600)) { $('msg').textContent = 'Задержка: целое число от 0 до 3600 секунд.'; return; }
+  localStorage.delay = wait; localStorage.interval = every; localStorage.count = n;
   localStorage.token = token;
   localStorage.folder = $('folder').value.split('/').map(s => s.trim()).filter(Boolean).join('/') || 'Camera';
   localStorage.size = $('size').value;
